@@ -15,7 +15,7 @@
 #   Phase 1: IAM (dynamic group + policy)
 #   Phase 2: Software sources + Registration profile
 #   Phase 3: Instance discovery
-#   Phase 4: -- User runs register_instances.sh locally --
+#   Phase 4: -- User runs OCI CLI commands manually --
 #   Phase 5: Managed instance group (with OSMH managed instance OCIDs)
 #   Phase 6: Scheduled jobs + Notifications
 # =============================================================================
@@ -165,13 +165,12 @@ locals {
 }
 
 # =============================================================================
-# Phase 4: Instance Registration (local script execution)
+# Phase 4: Instance Registration (manual OCI CLI commands)
 # =============================================================================
 # NOTE: Instance registration is performed by enabling the Oracle Cloud Agent
-# "OS Management Hub Agent" plugin. This is done via the local script:
-#   scripts/register_instances.sh
+# "OS Management Hub Agent" plugin. See the README for inline OCI CLI commands.
 #
-# The script must be run MANUALLY after 'terraform apply' creates the profile.
+# This step must be done MANUALLY after 'terraform apply' creates the profile.
 # OCI instances use Oracle Cloud Agent (OCA) - NOT osmh-agent.
 #
 # After registration, instances become OSMH "managed instances" with their

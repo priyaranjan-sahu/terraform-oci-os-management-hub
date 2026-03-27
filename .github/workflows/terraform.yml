@@ -49,7 +49,7 @@ jobs:
           fingerprint=${{ secrets.OCI_FINGERPRINT }}
           key_file=~/.oci/oci_api_key.pem
           tenancy=${{ secrets.OCI_TENANCY_OCID }}
-          region=us-ashburn-1
+          region=${{ secrets.OCI_REGION }}
           EOF
           sed -i 's/^ *//' ~/.oci/config
 
@@ -118,7 +118,7 @@ jobs:
           fingerprint=${{ secrets.OCI_FINGERPRINT }}
           key_file=~/.oci/oci_api_key.pem
           tenancy=${{ secrets.OCI_TENANCY_OCID }}
-          region=us-ashburn-1
+          region=${{ secrets.OCI_REGION }}
           EOF
           sed -i 's/^ *//' ~/.oci/config
 
