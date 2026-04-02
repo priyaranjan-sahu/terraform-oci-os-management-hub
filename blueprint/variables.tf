@@ -74,6 +74,15 @@ variable "instance_tag_value" {
 }
 
 # -----------------------------------------------------------------------------
+# OS Family Configuration
+# -----------------------------------------------------------------------------
+variable "os_family" {
+  description = "OS family version (ORACLE_LINUX_8, ORACLE_LINUX_9)"
+  type        = string
+  default     = "ORACLE_LINUX_9"
+}
+
+# -----------------------------------------------------------------------------
 # Managed Instance Group Configuration
 # -----------------------------------------------------------------------------
 variable "arch_type" {

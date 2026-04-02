@@ -21,16 +21,16 @@ module "osmh_dev" {
   source = "../../blueprint"
 
   # Environment Configuration
-  environment    = "dev"
+  environment    = var.environment
   compartment_id = var.compartment_id
   tenancy_ocid   = var.tenancy_ocid
 
   # Instance Discovery (using tags)
-  instance_tag_key   = "environment"
-  instance_tag_value = "dev"
+  instance_tag_key   = var.instance_tag_key
+  instance_tag_value = var.instance_tag_value
 
   # IAM Configuration
-  enable_iam            = true
+  enable_iam            = var.enable_iam
   osmh_admin_group_name = "Administrators"
   is_default_profile    = false
 
@@ -48,7 +48,7 @@ module "osmh_dev" {
   retry_intervals        = [5, 10, 15]
 
   # Architecture
-  arch_type = "X86_64"
+  arch_type = var.arch_type
 
   # Software Sources (auto-discovered from Oracle vendor sources)
   # Leave empty to auto-discover, or provide specific OCIDs
@@ -67,45 +67,3 @@ module "osmh_dev" {
 # -----------------------------------------------------------------------------
 # Variables for DEV environment
 # -----------------------------------------------------------------------------
-
-variable "region" {
-  description = "OCI Region"
-  type        = string
-  default     = "us-ashburn-1"
-}
-
-variable "time_next_execution" {
-  description = "The desired time of the next execution in RFC 3339 format"
-  type        = string
-}
-
-variable "compartment_id" {
-  description = "OCI Compartment OCID"
-  type        = string
-  # Update this with your actual compartment OCID
-}
-
-variable "tenancy_ocid" {
-  description = "OCI Tenancy OCID (required for IAM resources at root compartment)"
-  type        = string
-  default     = ""
-  # Set this in terraform.tfvars if using IAM features
-}
-
-variable "notification_email" {
-  description = "Email address for OSMH notifications"
-  type        = string
-  default     = "platform-team@example.com"
-}
-
-variable "software_source_ids" {
-  description = "List of software source OCIDs. Empty = auto-discover Oracle vendor sources"
-  type        = list(string)
-  default     = []
-}
-
-variable "os_version_filter" {
-  description = "Filter vendor software sources by Oracle Linux version (e.g., '8' or '9')"
-  type        = string
-  default     = ""
-}

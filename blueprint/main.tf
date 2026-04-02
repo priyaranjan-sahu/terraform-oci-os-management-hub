@@ -88,13 +88,12 @@ data "oci_os_management_hub_software_sources" "vendor" {
 # Registration Profile - SOFTWARESOURCE type (breaks circular dependency)
 # -----------------------------------------------------------------------------
 resource "oci_os_management_hub_profile" "this" {
-  count = var.enable_iam ? 1 : 0
 
   compartment_id     = var.compartment_id
   display_name       = "${local.env_prefix}-OSMH-Profile"
   description        = "Registration profile for ${var.environment} Oracle Linux instances"
   profile_type       = "SOFTWARESOURCE"
-  os_family          = "ORACLE_LINUX"
+  os_family          = var.os_family
   arch_type          = var.arch_type
   vendor_name        = "ORACLE"
   registration_type  = "OCI_LINUX"
@@ -197,7 +196,7 @@ resource "oci_os_management_hub_managed_instance_group" "this" {
   display_name   = "${local.env_prefix}-Linux-Group"
   description    = "Managed instance group for ${var.environment} Oracle Linux servers"
 
-  os_family   = "ORACLE_LINUX"
+  os_family   = var.os_family
   vendor_name = "ORACLE"
   arch_type   = var.arch_type
 

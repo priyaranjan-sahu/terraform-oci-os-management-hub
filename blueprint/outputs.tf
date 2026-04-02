@@ -30,12 +30,12 @@ output "policy_name" {
 # -----------------------------------------------------------------------------
 output "profile_id" {
   description = "OCID of the registration profile"
-  value       = var.enable_iam ? oci_os_management_hub_profile.this[0].id : null
+  value       = oci_os_management_hub_profile.this.id
 }
 
 output "profile_name" {
   description = "Display name of the registration profile"
-  value       = var.enable_iam ? oci_os_management_hub_profile.this[0].display_name : null
+  value       = oci_os_management_hub_profile.this.display_name
 }
 
 # -----------------------------------------------------------------------------
