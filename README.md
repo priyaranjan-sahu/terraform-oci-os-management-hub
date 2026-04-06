@@ -24,11 +24,11 @@ LinOSManagement/
 
 | Resource                  | Description                                    |
 | ------------------------- | ---------------------------------------------- |
-| IAM Dynamic Group         | Tag-based group for OSMH agent access          |
+| IAM Dynamic Group         | Compartment-based group for OSMH agent access          |
 | IAM Policy                | Grants OSMH service permissions                |
 | Software Source (data)    | Auto-discovers Oracle Linux vendor sources     |
 | Registration Profile      | SOFTWARESOURCE profile for instance registration |
-| Instance Discovery (data) | Tag-based discovery of RUNNING instances       |
+| Instance Discovery (data) | Compartment-based blanket discovery of RUNNING instances       |
 | Managed Instance Group    | Groups registered OSMH instances               |
 | Scheduled Job             | Automated patching (WEEKLY/MONTHLY)            |
 | Notification Topic        | ONS topic for alerts                           |
@@ -48,8 +48,8 @@ OCI authentication is configured via `~/.oci/config` or environment variables. S
 ```
 1. IAM (Dynamic Group + Policy)
 2. Software Sources (auto-discovered) + Registration Profile
-3. Instance Discovery (tag-based)
-4. Instance Registration (manual OCI CLI commands)
+3. Instance Discovery (Compartment-based)
+4. Instance Registration (Auto-executed via script if enable_auto_registration=true)
 5. Managed Instance Group (with OSMH instance OCIDs)
 6. Scheduled Jobs + Notifications
 ```
@@ -75,7 +75,7 @@ The IAM policy grants the following permissions:
 
 | Statement | Description |
 | --------- | ----------- |
-| `Allow dynamic-group {name} to {OSMH_MANAGED_INSTANCE_ACCESS} in compartment id {cid}` | Lets OSMH agent on tagged instances communicate with the service |
+| `Allow dynamic-group {name} to {OSMH_MANAGED_INSTANCE_ACCESS} in compartment id {cid}` | Lets OSMH agent on target compartment instances communicate with the service |
 | `Allow group {admin} to manage osmh-family in compartment id {cid}` | Full OSMH management for admin group |
 | `Allow group {admin} to manage instance-family in compartment id {cid}` | Instance lifecycle management |
 | `Allow group {admin} to read osmh-profiles in tenancy` | Read registration profiles across tenancy |
@@ -90,29 +90,29 @@ by enabling the OCA "OS Management Hub Agent" plugin.
 
 1. Oracle Cloud Agent (OCA) version 1.40+ installed on instances
 2. Instances must be RUNNING
-3. Instances must be tagged with `environment=dev` (or your tag)
+3. Instances must reside in the target compartment
 4. Network access to OSMH endpoints
 5. OCI CLI installed on your machine
 
 ### Register Existing Instances
 
-After `terraform apply` creates the IAM and Profile, register instances with OCI CLI:
+> **Note:** Auto-registration during `terraform apply` is supported using `enable_auto_registration = true`. The script natively detects if it's running via Windows (`powershell.exe`) or Linux (`bash`) using `is_windows_runner`. If you prefer to register manually, leave `enable_auto_registration = false` (default) and follow the steps below.
+
+After `terraform apply` creates the IAM and Profile, register instances with OCI CLI manually:
 
 ```bash
 # Set environment variables
 export COMPARTMENT_ID="<your-compartment-ocid>"
 export PROFILE_ID="<terraform output: profile_id>"
 export REGION="<your-region>"
-export TAG_KEY="environment"
-export TAG_VALUE="dev"
 
-# Step 1: Discover RUNNING instances by tag
+# Step 1: Discover ALL RUNNING instances
 INSTANCES=$(oci compute instance list \
   --compartment-id "$COMPARTMENT_ID" \
   --lifecycle-state RUNNING \
   --region "$REGION" \
   --all \
-  --query "data[?freeform-tags.$TAG_KEY == \"$TAG_VALUE\"].id" \
+  --query "data[*].id" \
   --output json)
 
 echo "Found $(echo $INSTANCES | jq length) instance(s)"
@@ -195,9 +195,8 @@ module "osmh" {
   environment    = "dev"
   tenancy_ocid   = var.tenancy_ocid
 
-  # Instance Discovery (tag-based or explicit IDs)
-  instance_tag_key   = "environment"
-  instance_tag_value = "dev"
+  # Instance Targeting
+  instance_compartment_id = ""  # Leaves empty to use main compartment_id
   # instance_ids     = ["ocid1.instance.oc1..xxx"]  # Optional: hardcoded OCIDs
 
   # IAM
@@ -252,15 +251,9 @@ The pipeline uses **GitHub Secrets** for authentication (no local file needed).
 
 ## Instance Discovery
 
-### Tag-Based (Default)
+### Compartment Blanket (Default)
 
-Tag your OCI instances with `environment=dev`:
-
-```hcl
-freeform_tags = {
-  environment = "dev"
-}
-```
+The module will automatically discover and register *all* running instances located inside your target compartment. If you don't supply `instance_compartment_id`, it looks inside the main `compartment_id`.
 
 ### Hardcoded OCIDs (Optional)
 
@@ -276,9 +269,10 @@ instance_ids = ["ocid1.instance.oc1..xxx", "ocid1.instance.oc1..yyy"]
 | `compartment_id`        | OCI Compartment OCID                           | `string`      | Required                         |
 | `tenancy_ocid`          | OCI Tenancy OCID (for IAM resources)           | `string`      | `""`                             |
 | `environment`           | Environment name (dev/stg/prd)                 | `string`      | `dev`                            |
-| `instance_ids`          | List of instance OCIDs (empty = tag discovery) | `list(string)`| `[]`                             |
-| `instance_tag_key`      | Tag key for discovery                          | `string`      | `environment`                    |
-| `instance_tag_value`    | Tag value for discovery                        | `string`      | `dev`                            |
+| `instance_compartment_id`| Target compartment for instances (empty=default)| `string`      | `""`                             |
+| `instance_ids`          | List of instance OCIDs (empty = compartment default)| `list(string)`| `[]`                             |
+| `enable_auto_registration`| Enable automatic OSMH plugin enablement        | `bool`        | `false`                          |
+| `is_windows_runner`     | Set true if running Terraform on Windows OS    | `bool`        | `true`                           |
 | `arch_type`             | X86_64 or AARCH64                              | `string`      | `X86_64`                         |
 | `software_source_ids`   | Software source OCIDs (empty = auto-discover)  | `list(string)`| `[]`                             |
 | `os_version_filter`     | Filter by Oracle Linux version (e.g., "8")     | `string`      | `""`                             |

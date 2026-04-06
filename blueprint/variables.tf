@@ -56,21 +56,30 @@ variable "environment" {
 # Instance Discovery Configuration
 # -----------------------------------------------------------------------------
 variable "instance_ids" {
-  description = "List of instance OCIDs. If empty, instances are discovered via tags"
+  description = "List of specific instance OCIDs to target. If empty, all instances in the compartment are targeted."
   type        = list(string)
   default     = []
 }
 
-variable "instance_tag_key" {
-  description = "Tag key for instance discovery"
+variable "instance_compartment_id" {
+  description = "OCI Compartment OCID where the running instances live. If empty, uses the main compartment_id."
   type        = string
-  default     = "environment"
+  default     = ""
 }
 
-variable "instance_tag_value" {
-  description = "Tag value for instance discovery"
-  type        = string
-  default     = "dev"
+# -----------------------------------------------------------------------------
+# Auto Registration Configuration
+# -----------------------------------------------------------------------------
+variable "enable_auto_registration" {
+  description = "Enable automatic execution of OSMH registration script via local-exec during apply"
+  type        = bool
+  default     = false
+}
+
+variable "is_windows_runner" {
+  description = "Set to true if Terraform is running on Windows (uses PowerShell), false if Linux (uses Bash)"
+  type        = bool
+  default     = true
 }
 
 # -----------------------------------------------------------------------------

@@ -25,9 +25,9 @@ module "osmh_dev" {
   compartment_id = var.compartment_id
   tenancy_ocid   = var.tenancy_ocid
 
-  # Instance Discovery (using tags)
-  instance_tag_key   = var.instance_tag_key
-  instance_tag_value = var.instance_tag_value
+  # Instance Targeting
+  instance_compartment_id = var.instance_compartment_id
+  instance_ids            = var.instance_ids
 
   # IAM Configuration
   enable_iam            = var.enable_iam
@@ -49,6 +49,10 @@ module "osmh_dev" {
 
   # Architecture
   arch_type = var.arch_type
+
+  # Auto Registration
+  enable_auto_registration = var.enable_auto_registration
+  is_windows_runner        = var.is_windows_runner
 
   # Software Sources (auto-discovered from Oracle vendor sources)
   # Leave empty to auto-discover, or provide specific OCIDs

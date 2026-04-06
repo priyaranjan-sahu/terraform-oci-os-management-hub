@@ -43,8 +43,8 @@ resource "oci_identity_dynamic_group" "osmh_instances" {
   name           = "${local.env_prefix}-OSMH-Instances"
   description    = "Dynamic group for OSMH managed instances in ${var.environment}"
 
-  # Tag-based matching: only instances with the specified tag join this group
-  matching_rule = "ALL {instance.compartment.id='${var.compartment_id}', tag.${var.instance_tag_key}.value='${var.instance_tag_value}'}"
+  # Compartment-based matching
+  matching_rule = "ALL {instance.compartment.id='${coalesce(var.instance_compartment_id, var.compartment_id)}'}"
 
   freeform_tags = local.common_tags
 }
@@ -117,12 +117,7 @@ resource "oci_os_management_hub_profile" "this" {
 # Data Source: Fetch instances by tags and RUNNING state
 # -----------------------------------------------------------------------------
 data "oci_core_instances" "this" {
-  compartment_id = var.compartment_id
-
-  filter {
-    name   = "freeform_tags.${var.instance_tag_key}"
-    values = [var.instance_tag_value]
-  }
+  compartment_id = coalesce(var.instance_compartment_id, var.compartment_id)
 
   filter {
     name   = "state"
@@ -164,17 +159,48 @@ locals {
 }
 
 # =============================================================================
-# Phase 4: Instance Registration (manual OCI CLI commands)
+# Phase 4: Instance Registration (Automated via Script)
 # =============================================================================
 # NOTE: Instance registration is performed by enabling the Oracle Cloud Agent
-# "OS Management Hub Agent" plugin. See the README for inline OCI CLI commands.
-#
-# This step must be done MANUALLY after 'terraform apply' creates the profile.
-# OCI instances use Oracle Cloud Agent (OCA) - NOT osmh-agent.
+# "OS Management Hub Agent" plugin. This can be run automatically using local-exec.
 #
 # After registration, instances become OSMH "managed instances" with their
 # own OCIDs (different from compute instance OCIDs).
 # =============================================================================
+
+resource "null_resource" "register_instances_windows" {
+  count = var.enable_auto_registration && var.is_windows_runner ? 1 : 0
+
+  triggers = {
+    always_run = timestamp()
+  }
+
+  depends_on = [
+    oci_os_management_hub_profile.this,
+    oci_identity_policy.osmh_policy
+  ]
+
+  provisioner "local-exec" {
+    command = "powershell.exe -ExecutionPolicy Bypass -File ${path.module}/../scripts/register_instances.ps1 -CompartmentId ${var.compartment_id} -ProfileId ${oci_os_management_hub_profile.this.id} -Region ${var.region} -InstanceCompartmentId \"${coalesce(var.instance_compartment_id, var.compartment_id)}\" -InstanceIds \"${join(",", var.instance_ids)}\""
+  }
+}
+
+resource "null_resource" "register_instances_linux" {
+  count = var.enable_auto_registration && !var.is_windows_runner ? 1 : 0
+
+  triggers = {
+    always_run = timestamp()
+  }
+
+  depends_on = [
+    oci_os_management_hub_profile.this,
+    oci_identity_policy.osmh_policy
+  ]
+
+  provisioner "local-exec" {
+    command = "COMPARTMENT_ID=${var.compartment_id} PROFILE_ID=${oci_os_management_hub_profile.this.id} REGION=${var.region} INSTANCE_COMPARTMENT_ID=${coalesce(var.instance_compartment_id, var.compartment_id)} INSTANCE_IDS=\"${join(",", var.instance_ids)}\" bash ${path.module}/../scripts/register_instances.sh"
+  }
+}
 
 # =============================================================================
 # Phase 5: Managed Instance Group (after registration)
@@ -186,6 +212,11 @@ locals {
 data "oci_os_management_hub_managed_instances" "registered" {
   compartment_id = var.compartment_id
   os_family      = var.os_family_versions
+
+  depends_on = [
+    null_resource.register_instances_windows,
+    null_resource.register_instances_linux
+  ]
 }
 
 # -----------------------------------------------------------------------------
@@ -208,8 +239,6 @@ resource "oci_os_management_hub_managed_instance_group" "this" {
   # Attach software sources to the group
   software_source_ids = local.effective_software_source_ids
 
-  # Attach notification topic (conditional)
-  notification_topic_id = var.enable_notifications ? oci_ons_notification_topic.this[0].id : null
 
   freeform_tags = local.common_tags
 

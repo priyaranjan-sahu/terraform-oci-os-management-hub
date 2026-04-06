@@ -42,16 +42,16 @@ variable "environment" {
   default     = "dev"
 }
 
-variable "instance_tag_key" {
-  description = "Tag key for instance discovery"
+variable "instance_compartment_id" {
+  description = "Compartment for the instances (if different from management compartment)"
   type        = string
-  default     = "environment"
+  default     = ""
 }
 
-variable "instance_tag_value" {
-  description = "Tag value for instance discovery"
-  type        = string
-  default     = "dev"
+variable "instance_ids" {
+  description = "Specific instance IDs to register (bypasses compartment blanket grab)"
+  type        = list(string)
+  default     = []
 }
 
 variable "enable_iam" {
@@ -64,4 +64,16 @@ variable "arch_type" {
   description = "CPU architecture type (X86_64 or AARCH64)"
   type        = string
   default     = "X86_64"
+}
+
+variable "enable_auto_registration" {
+  description = "Enable automatic execution of OSMH registration script via local-exec during apply"
+  type        = bool
+  default     = false
+}
+
+variable "is_windows_runner" {
+  description = "Set to true if Terraform is running on Windows (uses PowerShell), false if Linux (uses Bash)"
+  type        = bool
+  default     = true
 }
