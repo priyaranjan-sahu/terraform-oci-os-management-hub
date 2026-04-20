@@ -30,10 +30,11 @@ module "osmh_ol8" {
   instance_compartment_id = var.instance_compartment_id
   instance_ids            = var.instance_ids
 
-  # IAM Configuration (Enabled for OL8)
-  enable_iam            = var.enable_iam
-  osmh_admin_group_name = "Administrators"
-  is_default_profile    = false
+  # IAM Configuration (Using existing dynamic group)
+  enable_iam                  = var.enable_iam
+  existing_dynamic_group_name = var.existing_dynamic_group_name
+  osmh_admin_group_name       = "Administrators"
+  is_default_profile          = false
 
   # Notification Configuration
   enable_notifications = true

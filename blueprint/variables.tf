@@ -43,6 +43,12 @@ variable "existing_policy_id" {
   default     = ""
 }
 
+variable "existing_dynamic_group_name" {
+  description = "Name of an existing dynamic group to use instead of creating a new one (e.g., 'osmh-instances')"
+  type        = string
+  default     = ""
+}
+
 variable "osmh_admin_group_name" {
   description = "Name of the user group that administers OS Management Hub"
   type        = string

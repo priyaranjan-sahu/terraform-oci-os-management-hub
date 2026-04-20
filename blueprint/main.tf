@@ -59,22 +59,22 @@ resource "oci_identity_policy" "osmh_policy" {
   name           = "${local.env_prefix}-OSMH-Policy${var.resource_suffix}"
   description    = "OS Management Hub policy for ${var.environment} ${var.resource_suffix}"
 
-   statements = [
-     # Let OSMH service access instances (following Oracle's official recommendation)
-     "Allow dynamic-group Default/${oci_identity_dynamic_group.osmh_instances[0].name} to {OSMH_MANAGED_INSTANCE_ACCESS} in tenancy",
+  statements = [
+    # Let OSMH service access instances (following Oracle's official recommendation)
+    "Allow dynamic-group Default/${var.existing_dynamic_group_name != "" ? var.existing_dynamic_group_name : oci_identity_dynamic_group.osmh_instances[0].name} to {OSMH_MANAGED_INSTANCE_ACCESS} in tenancy",
 
-     # Allow OSMH service to read compute instance metadata (needed for discovery)
-     "Allow dynamic-group Default/${oci_identity_dynamic_group.osmh_instances[0].name} to read instances in tenancy",
+    # Allow OSMH service to read compute instance metadata (needed for discovery)
+    "Allow dynamic-group Default/${var.existing_dynamic_group_name != "" ? var.existing_dynamic_group_name : oci_identity_dynamic_group.osmh_instances[0].name} to read instances in tenancy",
 
-     # Let administrators manage OSMH resources
-     "Allow group ${var.osmh_admin_group_name} to manage osmh-family in tenancy",
+    # Let administrators manage OSMH resources
+    "Allow group ${var.osmh_admin_group_name} to manage osmh-family in tenancy",
 
-     # Let administrators read profiles from root compartment (needed for software source access)
-     "Allow group ${var.osmh_admin_group_name} to read osmh-profiles in tenancy where target.profile.compartment.id = '${var.tenancy_ocid}'",
+    # Let administrators read profiles from root compartment (needed for software source access)
+    "Allow group ${var.osmh_admin_group_name} to read osmh-profiles in tenancy where target.profile.compartment.id = '${var.tenancy_ocid}'",
 
-     # Let administrators read software sources from root compartment (needed for vendor repos)
-     "Allow group ${var.osmh_admin_group_name} to read osmh-software-sources in tenancy where target.softwareSource.compartment.id = '${var.tenancy_ocid}'"
-   ]
+    # Let administrators read software sources from root compartment (needed for vendor repos)
+    "Allow group ${var.osmh_admin_group_name} to read osmh-software-sources in tenancy where target.softwareSource.compartment.id = '${var.tenancy_ocid}'"
+  ]
 
   freeform_tags = local.common_tags
 }

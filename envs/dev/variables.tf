@@ -89,3 +89,9 @@ variable "os_family" {
   type        = string
   default     = "ORACLE_LINUX_8"
 }
+
+variable "existing_dynamic_group_name" {
+  description = "Name of existing dynamic group to use (e.g., 'osmh-instances')"
+  type        = string
+  default     = ""
+}
