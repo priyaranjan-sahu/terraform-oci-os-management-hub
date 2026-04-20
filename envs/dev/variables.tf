@@ -30,8 +30,14 @@ variable "notification_email" {
   default     = ""
 }
 
-variable "software_source_ids" {
-  description = "List of SELECTED software source OCIDs"
+variable "software_source_ids_ol8" {
+  description = "List of SELECTED software source OCIDs for Oracle Linux 8"
+  type        = list(string)
+  default     = []
+}
+
+variable "software_source_ids_ol9" {
+  description = "List of SELECTED software source OCIDs for Oracle Linux 9"
   type        = list(string)
   default     = []
 }
@@ -57,7 +63,7 @@ variable "instance_ids" {
 variable "enable_iam" {
   description = "Enable IAM resources (Dynamic Group, Policy)"
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "arch_type" {
@@ -76,4 +82,10 @@ variable "is_windows_runner" {
   description = "Set to true if Terraform is running on Windows (uses PowerShell), false if Linux (uses Bash)"
   type        = bool
   default     = true
+}
+
+variable "os_family" {
+  description = "OS family version (Deprecated in favor of dual module support)"
+  type        = string
+  default     = "ORACLE_LINUX_8"
 }

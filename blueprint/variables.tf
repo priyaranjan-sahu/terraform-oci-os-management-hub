@@ -26,9 +26,21 @@ variable "tenancy_ocid" {
 # IAM Configuration
 # -----------------------------------------------------------------------------
 variable "enable_iam" {
-  description = "Enable IAM resources (Dynamic Group, Policy, Registration Profile)"
+  description = "Enable IAM resources (Dynamic Group, Policy)"
   type        = bool
   default     = true
+}
+
+variable "existing_dynamic_group_id" {
+  description = "OCID of an existing dynamic group to use instead of creating a new one"
+  type        = string
+  default     = ""
+}
+
+variable "existing_policy_id" {
+  description = "OCID of an existing IAM policy to use instead of creating a new one"
+  type        = string
+  default     = ""
 }
 
 variable "osmh_admin_group_name" {
@@ -196,4 +208,10 @@ variable "freeform_tags" {
   description = "Freeform tags for resources"
   type        = map(string)
   default     = {}
+}
+
+variable "resource_suffix" {
+  description = "Optional suffix for resource names to avoid collisions (e.g., '-OL8', '-OL9')"
+  type        = string
+  default     = ""
 }

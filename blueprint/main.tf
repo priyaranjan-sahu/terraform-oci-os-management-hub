@@ -40,11 +40,11 @@ resource "oci_identity_dynamic_group" "osmh_instances" {
   count = var.enable_iam ? 1 : 0
 
   compartment_id = var.tenancy_ocid
-  name           = "${local.env_prefix}-OSMH-Instances"
-  description    = "Dynamic group for OSMH managed instances in ${var.environment}"
+  name           = "${local.env_prefix}-OSMH-Instances${var.resource_suffix}"
+  description    = "Dynamic group for OSMH managed instances in ${var.environment} ${var.resource_suffix}"
 
   # Compartment-based matching
-  matching_rule = "ALL {instance.compartment.id='${coalesce(var.instance_compartment_id, var.compartment_id)}'}"
+  matching_rule = "ALL {instance.compartment.id = '${coalesce(var.instance_compartment_id, var.compartment_id)}'}"
 
   freeform_tags = local.common_tags
 }
@@ -56,16 +56,25 @@ resource "oci_identity_policy" "osmh_policy" {
   count = var.enable_iam ? 1 : 0
 
   compartment_id = var.tenancy_ocid
-  name           = "${local.env_prefix}-OSMH-Policy"
-  description    = "OS Management Hub policy for ${var.environment}"
+  name           = "${local.env_prefix}-OSMH-Policy${var.resource_suffix}"
+  description    = "OS Management Hub policy for ${var.environment} ${var.resource_suffix}"
 
-  statements = [
-    "Allow dynamic-group ${oci_identity_dynamic_group.osmh_instances[0].name} to {OSMH_MANAGED_INSTANCE_ACCESS} in compartment id ${var.compartment_id} where request.principal.id = target.managed-instance.id",
-    "Allow group ${var.osmh_admin_group_name} to manage osmh-family in compartment id ${var.compartment_id}",
-    "Allow group ${var.osmh_admin_group_name} to manage instance-family in compartment id ${var.compartment_id}",
-    "Allow group ${var.osmh_admin_group_name} to read osmh-profiles in tenancy",
-    "Allow group ${var.osmh_admin_group_name} to read osmh-software-sources in tenancy"
-  ]
+   statements = [
+     # Let OSMH service access instances (following Oracle's official recommendation)
+     "Allow dynamic-group Default/${oci_identity_dynamic_group.osmh_instances[0].name} to {OSMH_MANAGED_INSTANCE_ACCESS} in tenancy",
+
+     # Allow OSMH service to read compute instance metadata (needed for discovery)
+     "Allow dynamic-group Default/${oci_identity_dynamic_group.osmh_instances[0].name} to read instances in tenancy",
+
+     # Let administrators manage OSMH resources
+     "Allow group ${var.osmh_admin_group_name} to manage osmh-family in tenancy",
+
+     # Let administrators read profiles from root compartment (needed for software source access)
+     "Allow group ${var.osmh_admin_group_name} to read osmh-profiles in tenancy where target.profile.compartment.id = '${var.tenancy_ocid}'",
+
+     # Let administrators read software sources from root compartment (needed for vendor repos)
+     "Allow group ${var.osmh_admin_group_name} to read osmh-software-sources in tenancy where target.softwareSource.compartment.id = '${var.tenancy_ocid}'"
+   ]
 
   freeform_tags = local.common_tags
 }
@@ -79,9 +88,12 @@ resource "oci_identity_policy" "osmh_policy" {
 # -----------------------------------------------------------------------------
 data "oci_os_management_hub_software_sources" "vendor" {
   compartment_id       = var.tenancy_ocid != "" ? var.tenancy_ocid : var.compartment_id
-  os_family            = var.os_family_versions
+  os_family            = [var.os_family]
   arch_type            = [var.arch_type]
   software_source_type = ["VENDOR"]
+  vendor_name          = "ORACLE"
+  availability         = ["SELECTED"]
+  state                = ["ACTIVE"]
 }
 
 # -----------------------------------------------------------------------------
@@ -90,8 +102,8 @@ data "oci_os_management_hub_software_sources" "vendor" {
 resource "oci_os_management_hub_profile" "this" {
 
   compartment_id     = var.compartment_id
-  display_name       = "${local.env_prefix}-OSMH-Profile"
-  description        = "Registration profile for ${var.environment} Oracle Linux instances"
+  display_name       = "${local.env_prefix}-OSMH-Profile${var.resource_suffix}"
+  description        = "Registration profile for ${var.environment} ${var.os_family} instances"
   profile_type       = "SOFTWARESOURCE"
   os_family          = var.os_family
   arch_type          = var.arch_type
@@ -181,7 +193,7 @@ resource "null_resource" "register_instances_windows" {
   ]
 
   provisioner "local-exec" {
-    command = "powershell.exe -ExecutionPolicy Bypass -File ${path.module}/../scripts/register_instances.ps1 -CompartmentId ${var.compartment_id} -ProfileId ${oci_os_management_hub_profile.this.id} -Region ${var.region} -InstanceCompartmentId \"${coalesce(var.instance_compartment_id, var.compartment_id)}\" -InstanceIds \"${join(",", var.instance_ids)}\""
+    command = "powershell.exe -ExecutionPolicy Bypass -File ${path.module}/../scripts/register_instances.ps1 -CompartmentId ${var.compartment_id} -ProfileId ${oci_os_management_hub_profile.this.id} -Region ${var.region} -InstanceCompartmentId ${coalesce(var.instance_compartment_id, var.compartment_id)} -OsFamily ${var.os_family} ${length(var.instance_ids) > 0 ? "-InstanceIds ${join(",", var.instance_ids)}" : ""}"
   }
 }
 
@@ -198,7 +210,7 @@ resource "null_resource" "register_instances_linux" {
   ]
 
   provisioner "local-exec" {
-    command = "COMPARTMENT_ID=${var.compartment_id} PROFILE_ID=${oci_os_management_hub_profile.this.id} REGION=${var.region} INSTANCE_COMPARTMENT_ID=${coalesce(var.instance_compartment_id, var.compartment_id)} INSTANCE_IDS=\"${join(",", var.instance_ids)}\" bash ${path.module}/../scripts/register_instances.sh"
+    command = "COMPARTMENT_ID=${var.compartment_id} PROFILE_ID=${oci_os_management_hub_profile.this.id} REGION=${var.region} INSTANCE_COMPARTMENT_ID=${coalesce(var.instance_compartment_id, var.compartment_id)} OS_FAMILY=${var.os_family} INSTANCE_IDS=\"${join(",", var.instance_ids)}\" DYNAMIC_GROUP_NAME=\"osmh-instances\" bash ${path.module}/../scripts/register_instances.sh"
   }
 }
 
@@ -211,7 +223,7 @@ resource "null_resource" "register_instances_linux" {
 # -----------------------------------------------------------------------------
 data "oci_os_management_hub_managed_instances" "registered" {
   compartment_id = var.compartment_id
-  os_family      = var.os_family_versions
+  os_family      = [var.os_family]
 
   depends_on = [
     null_resource.register_instances_windows,
@@ -224,12 +236,13 @@ data "oci_os_management_hub_managed_instances" "registered" {
 # -----------------------------------------------------------------------------
 resource "oci_os_management_hub_managed_instance_group" "this" {
   compartment_id = var.compartment_id
-  display_name   = "${local.env_prefix}-Linux-Group"
-  description    = "Managed instance group for ${var.environment} Oracle Linux servers"
+  display_name   = "${local.env_prefix}-Linux-Group${var.resource_suffix}"
+  description    = "Managed instance group for ${var.environment} ${var.os_family} servers"
 
   os_family   = var.os_family
   vendor_name = "ORACLE"
   arch_type   = var.arch_type
+  location    = "OCI_COMPUTE"
 
   # Use OSMH managed instance OCIDs (NOT compute instance OCIDs)
   managed_instance_ids = length(data.oci_os_management_hub_managed_instances.registered.managed_instance_collection) > 0 ? [
@@ -239,13 +252,19 @@ resource "oci_os_management_hub_managed_instance_group" "this" {
   # Attach software sources to the group
   software_source_ids = local.effective_software_source_ids
 
-
   freeform_tags = local.common_tags
 
   depends_on = [
     oci_os_management_hub_profile.this,
     data.oci_os_management_hub_managed_instances.registered
   ]
+
+  lifecycle {
+    ignore_changes = [
+      defined_tags,
+      managed_instance_ids
+    ]
+  }
 }
 
 # =============================================================================
@@ -259,8 +278,8 @@ resource "oci_os_management_hub_scheduled_job" "this" {
   count = var.enable_scheduled_job ? 1 : 0
 
   compartment_id = var.compartment_id
-  display_name   = "${local.env_prefix}-${var.update_type == "ALL" ? "All" : "Security"}-Updates"
-  description    = "Automated patching job for ${var.environment} environment"
+  display_name   = "${local.env_prefix}-${var.update_type == "ALL" ? "All" : "Security"}-Updates${var.resource_suffix}"
+  description    = "Automated patching job for ${var.environment} ${var.os_family} env"
 
   schedule_type       = "RECURRING"
   time_next_execution = var.time_next_execution
@@ -294,8 +313,8 @@ resource "oci_ons_notification_topic" "this" {
   count = var.enable_notifications ? 1 : 0
 
   compartment_id = var.compartment_id
-  name           = "${local.env_prefix}-OSMH-Notifications"
-  description    = "OS Management Hub notifications for ${var.environment} environment"
+  name           = "${local.env_prefix}-OSMH-Notifications${var.resource_suffix}"
+  description    = "OS Management Hub notifications for ${var.environment} ${var.os_family}"
 
   freeform_tags = local.common_tags
 }
