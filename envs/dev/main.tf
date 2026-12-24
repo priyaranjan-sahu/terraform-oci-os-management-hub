@@ -5,6 +5,8 @@
 # OCI Provider Configuration
 # Uses ~/.oci/config file or environment variables
 terraform {
+  required_version = ">= 1.5.0"
+
   required_providers {
     oci = {
       source  = "oracle/oci"
@@ -65,7 +67,7 @@ module "osmh_ol8" {
   # Tags
   freeform_tags = {
     project     = "os-management-hub"
-    environment = "dev"
+    environment = var.environment
     managed_by  = "terraform"
     os_version  = "8"
   }
@@ -118,12 +120,8 @@ module "osmh_ol9" {
   # Tags
   freeform_tags = {
     project     = "os-management-hub"
-    environment = "dev"
+    environment = var.environment
     managed_by  = "terraform"
     os_version  = "9"
   }
 }
-
-# -----------------------------------------------------------------------------
-# Variables for DEV environment
-# -----------------------------------------------------------------------------

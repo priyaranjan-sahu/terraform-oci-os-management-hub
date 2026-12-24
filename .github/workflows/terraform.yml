@@ -8,6 +8,7 @@ on:
     paths:
       - "blueprint/**"
       - "envs/**"
+      - "scripts/**"
       - ".github/workflows/**"
   pull_request:
     branches:
@@ -15,7 +16,9 @@ on:
     paths:
       - "blueprint/**"
       - "envs/**"
+      - "scripts/**"
       - ".github/workflows/**"
+  workflow_dispatch:
 
 env:
   TF_WORKING_DIR: "./envs/dev"
@@ -37,7 +40,7 @@ jobs:
         with:
           terraform_version: "1.7.0"
 
-      - name: Configure OCI Credentials
+      - name: Configure OCI credentials
         run: |
           mkdir -p ~/.oci
           echo "${{ secrets.OCI_PRIVATE_KEY }}" > ~/.oci/oci_api_key.pem
@@ -47,14 +50,14 @@ jobs:
           [DEFAULT]
           user=${{ secrets.OCI_USER_OCID }}
           fingerprint=${{ secrets.OCI_FINGERPRINT }}
-          key_file=~/.oci/oci_api_key.pem
+          key_file=$HOME/.oci/oci_api_key.pem
           tenancy=${{ secrets.OCI_TENANCY_OCID }}
           region=${{ secrets.OCI_REGION }}
           EOF
           sed -i 's/^ *//' ~/.oci/config
 
       - name: Terraform Init
-        run: terraform init
+        run: terraform init -input=false
         working-directory: ${{ env.TF_WORKING_DIR }}
 
       - name: Terraform Validate
@@ -63,7 +66,14 @@ jobs:
 
       - name: Terraform Plan
         id: plan
-        run: terraform plan -no-color           -var="compartment_id=${{ secrets.OCI_COMPARTMENT_ID }}"           -var="tenancy_ocid=${{ secrets.OCI_TENANCY_OCID }}"           -var="notification_email=${{ secrets.OCI_NOTIFICATION_EMAIL }}"           -var="time_next_execution=${{ secrets.OCI_TIME_NEXT_EXECUTION }}"           -var="software_source_ids=${{ secrets.OCI_SOFTWARE_SOURCE_IDS }}"
+        run: |
+          terraform plan -no-color -input=false \
+            -var="region=${{ secrets.OCI_REGION }}" \
+            -var="compartment_id=${{ secrets.OCI_COMPARTMENT_ID }}" \
+            -var="tenancy_ocid=${{ secrets.OCI_TENANCY_OCID }}" \
+            -var="notification_email=${{ secrets.OCI_NOTIFICATION_EMAIL }}" \
+            -var="time_next_execution=${{ secrets.OCI_TIME_NEXT_EXECUTION }}" \
+            -var="is_windows_runner=false"
         working-directory: ${{ env.TF_WORKING_DIR }}
         continue-on-error: true
 
@@ -106,7 +116,7 @@ jobs:
         with:
           terraform_version: "1.7.0"
 
-      - name: Configure OCI Credentials
+      - name: Configure OCI credentials
         run: |
           mkdir -p ~/.oci
           echo "${{ secrets.OCI_PRIVATE_KEY }}" > ~/.oci/oci_api_key.pem
@@ -116,16 +126,23 @@ jobs:
           [DEFAULT]
           user=${{ secrets.OCI_USER_OCID }}
           fingerprint=${{ secrets.OCI_FINGERPRINT }}
-          key_file=~/.oci/oci_api_key.pem
+          key_file=$HOME/.oci/oci_api_key.pem
           tenancy=${{ secrets.OCI_TENANCY_OCID }}
           region=${{ secrets.OCI_REGION }}
           EOF
           sed -i 's/^ *//' ~/.oci/config
 
       - name: Terraform Init
-        run: terraform init
+        run: terraform init -input=false
         working-directory: ${{ env.TF_WORKING_DIR }}
 
       - name: Terraform Apply
-        run: terraform apply -auto-approve           -var="compartment_id=${{ secrets.OCI_COMPARTMENT_ID }}"           -var="tenancy_ocid=${{ secrets.OCI_TENANCY_OCID }}"           -var="notification_email=${{ secrets.OCI_NOTIFICATION_EMAIL }}"           -var="time_next_execution=${{ secrets.OCI_TIME_NEXT_EXECUTION }}"           -var="software_source_ids=${{ secrets.OCI_SOFTWARE_SOURCE_IDS }}"
+        run: |
+          terraform apply -auto-approve -input=false \
+            -var="region=${{ secrets.OCI_REGION }}" \
+            -var="compartment_id=${{ secrets.OCI_COMPARTMENT_ID }}" \
+            -var="tenancy_ocid=${{ secrets.OCI_TENANCY_OCID }}" \
+            -var="notification_email=${{ secrets.OCI_NOTIFICATION_EMAIL }}" \
+            -var="time_next_execution=${{ secrets.OCI_TIME_NEXT_EXECUTION }}" \
+            -var="is_windows_runner=false"
         working-directory: ${{ env.TF_WORKING_DIR }}

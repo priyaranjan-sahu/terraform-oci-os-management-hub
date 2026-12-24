@@ -7,22 +7,28 @@
 # -----------------------------------------------------------------------------
 output "dynamic_group_id" {
   description = "OCID of the IAM dynamic group"
-  value       = var.enable_iam ? oci_identity_dynamic_group.osmh_instances[0].id : null
+  value       = length(oci_identity_dynamic_group.osmh_instances) > 0 ? oci_identity_dynamic_group.osmh_instances[0].id : null
 }
 
 output "dynamic_group_name" {
   description = "Name of the IAM dynamic group"
-  value       = var.enable_iam ? oci_identity_dynamic_group.osmh_instances[0].name : null
+  value       = var.existing_dynamic_group_name != "" ? var.existing_dynamic_group_name : (length(oci_identity_dynamic_group.osmh_instances) > 0 ? oci_identity_dynamic_group.osmh_instances[0].name : null)
 }
 
 output "policy_id" {
   description = "OCID of the IAM policy"
-  value       = var.enable_iam ? oci_identity_policy.osmh_policy[0].id : null
+  value = var.enable_iam ? coalesce(
+    length(oci_identity_policy.osmh_policy_created) > 0 ? oci_identity_policy.osmh_policy_created[0].id : null,
+    length(oci_identity_policy.osmh_policy_existing) > 0 ? oci_identity_policy.osmh_policy_existing[0].id : null
+  ) : null
 }
 
 output "policy_name" {
   description = "Name of the IAM policy"
-  value       = var.enable_iam ? oci_identity_policy.osmh_policy[0].name : null
+  value = var.enable_iam ? coalesce(
+    length(oci_identity_policy.osmh_policy_created) > 0 ? oci_identity_policy.osmh_policy_created[0].name : null,
+    length(oci_identity_policy.osmh_policy_existing) > 0 ? oci_identity_policy.osmh_policy_existing[0].name : null
+  ) : null
 }
 
 # -----------------------------------------------------------------------------

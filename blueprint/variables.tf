@@ -31,18 +31,6 @@ variable "enable_iam" {
   default     = true
 }
 
-variable "existing_dynamic_group_id" {
-  description = "OCID of an existing dynamic group to use instead of creating a new one"
-  type        = string
-  default     = ""
-}
-
-variable "existing_policy_id" {
-  description = "OCID of an existing IAM policy to use instead of creating a new one"
-  type        = string
-  default     = ""
-}
-
 variable "existing_dynamic_group_name" {
   description = "Name of an existing dynamic group to use instead of creating a new one (e.g., 'osmh-instances')"
   type        = string
@@ -68,6 +56,11 @@ variable "environment" {
   description = "Environment name (dev, stg, prd)"
   type        = string
   default     = "dev"
+
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9-]+$", var.environment))
+    error_message = "environment must contain only letters, numbers, and hyphens."
+  }
 }
 
 # -----------------------------------------------------------------------------
@@ -107,6 +100,11 @@ variable "os_family" {
   description = "OS family version (ORACLE_LINUX_8, ORACLE_LINUX_9)"
   type        = string
   default     = "ORACLE_LINUX_9"
+
+  validation {
+    condition     = contains(["ORACLE_LINUX_8", "ORACLE_LINUX_9"], var.os_family)
+    error_message = "os_family must be either ORACLE_LINUX_8 or ORACLE_LINUX_9."
+  }
 }
 
 # -----------------------------------------------------------------------------
@@ -132,12 +130,6 @@ variable "os_version_filter" {
   description = "Filter vendor software sources by Oracle Linux version (e.g., '8' or '9'). Empty = all versions"
   type        = string
   default     = ""
-}
-
-variable "os_family_versions" {
-  description = "List of Oracle Linux versions to target (e.g., ['ORACLE_LINUX_8', 'ORACLE_LINUX_9'])"
-  type        = list(string)
-  default     = ["ORACLE_LINUX_8", "ORACLE_LINUX_9"]
 }
 
 # -----------------------------------------------------------------------------
@@ -173,6 +165,11 @@ variable "schedule_day" {
   description = "Day of week for WEEKLY schedule (MO, TU, WE, TH, FR, SA, SU)"
   type        = string
   default     = "SU"
+
+  validation {
+    condition     = contains(["MO", "TU", "WE", "TH", "FR", "SA", "SU"], var.schedule_day)
+    error_message = "schedule_day must be one of MO, TU, WE, TH, FR, SA, SU."
+  }
 }
 
 variable "time_next_execution" {

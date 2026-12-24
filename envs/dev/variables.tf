@@ -84,12 +84,6 @@ variable "is_windows_runner" {
   default     = true
 }
 
-variable "os_family" {
-  description = "OS family version (Deprecated in favor of dual module support)"
-  type        = string
-  default     = "ORACLE_LINUX_8"
-}
-
 variable "existing_dynamic_group_name" {
   description = "Name of existing dynamic group to use (e.g., 'osmh-instances')"
   type        = string

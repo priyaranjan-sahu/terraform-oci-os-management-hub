@@ -5,26 +5,27 @@
 # 1. IAM Dynamic Group and Policy (for OSMH agent access)
 # 2. Software Source discovery (vendor sources)
 # 3. Registration Profile (SOFTWARESOURCE type)
-# 4. Instance discovery (tag-based)
+# 4. Instance discovery and optional automated registration
 # 5. Managed Instance Group (with registered OSMH instances)
 # 6. Scheduled Job for automated patching
 # 7. Notification Topic and Email Subscription
-# =============================================================================
 #
-# EXECUTION ORDER (critical):
+# EXECUTION ORDER:
 #   Phase 1: IAM (dynamic group + policy)
-#   Phase 2: Software sources + Registration profile
-#   Phase 3: Instance discovery
-#   Phase 4: -- User runs OCI CLI commands manually --
+#   Phase 2: Software sources + registration profile
+#   Phase 3: Compute instance discovery
+#   Phase 4: Optional local-exec registration script
 #   Phase 5: Managed instance group (with OSMH managed instance OCIDs)
-#   Phase 6: Scheduled jobs + Notifications
+#   Phase 6: Scheduled jobs + notifications
 # =============================================================================
 
 terraform {
+  required_version = ">= 1.5.0"
+
   required_providers {
     oci = {
       source  = "oracle/oci"
-      version = ">= 5.0.0"
+      version = ">= 8.0.0"
     }
   }
 }
@@ -34,17 +35,17 @@ terraform {
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Dynamic Group - Tag-based matching (least privilege)
+# Dynamic Group - Compartment-based matching
 # -----------------------------------------------------------------------------
 resource "oci_identity_dynamic_group" "osmh_instances" {
-  count = var.enable_iam ? 1 : 0
+  count = (var.enable_iam && var.existing_dynamic_group_name == "") ? 1 : 0
 
   compartment_id = var.tenancy_ocid
   name           = "${local.env_prefix}-OSMH-Instances${var.resource_suffix}"
   description    = "Dynamic group for OSMH managed instances in ${var.environment} ${var.resource_suffix}"
 
-  # Compartment-based matching
-  matching_rule = "ALL {instance.compartment.id = '${coalesce(var.instance_compartment_id, var.compartment_id)}'}"
+  # Compartment-based matching (use explicit compartment id if provided)
+  matching_rule = "ALL {instance.compartment.id = '${local.effective_compartment_id}'}"
 
   freeform_tags = local.common_tags
 }
@@ -52,27 +53,39 @@ resource "oci_identity_dynamic_group" "osmh_instances" {
 # -----------------------------------------------------------------------------
 # IAM Policy - OSMH service permissions
 # -----------------------------------------------------------------------------
-resource "oci_identity_policy" "osmh_policy" {
-  count = var.enable_iam ? 1 : 0
+// Phase 1 IAM: split policy into two guarded blocks to avoid cross-reference issues
+resource "oci_identity_policy" "osmh_policy_created" {
+  count = (var.enable_iam && var.existing_dynamic_group_name == "") ? 1 : 0
 
   compartment_id = var.tenancy_ocid
-  name           = "${local.env_prefix}-OSMH-Policy${var.resource_suffix}"
-  description    = "OS Management Hub policy for ${var.environment} ${var.resource_suffix}"
+  name           = "${local.env_prefix}-OSMH-Policy${var.resource_suffix}-Created"
+  description    = "OS Management Hub policy for ${var.environment} ${var.resource_suffix} (created dynamic group)"
 
   statements = [
-    # Let OSMH service access instances (following Oracle's official recommendation)
-    "Allow dynamic-group Default/${var.existing_dynamic_group_name != "" ? var.existing_dynamic_group_name : oci_identity_dynamic_group.osmh_instances[0].name} to {OSMH_MANAGED_INSTANCE_ACCESS} in tenancy",
-
-    # Allow OSMH service to read compute instance metadata (needed for discovery)
-    "Allow dynamic-group Default/${var.existing_dynamic_group_name != "" ? var.existing_dynamic_group_name : oci_identity_dynamic_group.osmh_instances[0].name} to read instances in tenancy",
-
-    # Let administrators manage OSMH resources
+    "Allow dynamic-group Default/${oci_identity_dynamic_group.osmh_instances[0].name} to use osms-managed-instances in tenancy",
+    "Allow dynamic-group Default/${oci_identity_dynamic_group.osmh_instances[0].name} to use osmh-family in tenancy",
+    "Allow dynamic-group Default/${oci_identity_dynamic_group.osmh_instances[0].name} to read instances in tenancy",
     "Allow group ${var.osmh_admin_group_name} to manage osmh-family in tenancy",
-
-    # Let administrators read profiles from root compartment (needed for software source access)
     "Allow group ${var.osmh_admin_group_name} to read osmh-profiles in tenancy where target.profile.compartment.id = '${var.tenancy_ocid}'",
+    "Allow group ${var.osmh_admin_group_name} to read osmh-software-sources in tenancy where target.softwareSource.compartment.id = '${var.tenancy_ocid}'"
+  ]
 
-    # Let administrators read software sources from root compartment (needed for vendor repos)
+  freeform_tags = local.common_tags
+}
+
+resource "oci_identity_policy" "osmh_policy_existing" {
+  count = (var.enable_iam && var.existing_dynamic_group_name != "") ? 1 : 0
+
+  compartment_id = var.tenancy_ocid
+  name           = "${local.env_prefix}-OSMH-Policy${var.resource_suffix}-Existing"
+  description    = "OS Management Hub policy for ${var.environment} ${var.resource_suffix} (existing dynamic group)"
+
+  statements = [
+    "Allow dynamic-group Default/${var.existing_dynamic_group_name} to use osms-managed-instances in tenancy",
+    "Allow dynamic-group Default/${var.existing_dynamic_group_name} to use osmh-family in tenancy",
+    "Allow dynamic-group Default/${var.existing_dynamic_group_name} to read instances in tenancy",
+    "Allow group ${var.osmh_admin_group_name} to manage osmh-family in tenancy",
+    "Allow group ${var.osmh_admin_group_name} to read osmh-profiles in tenancy where target.profile.compartment.id = '${var.tenancy_ocid}'",
     "Allow group ${var.osmh_admin_group_name} to read osmh-software-sources in tenancy where target.softwareSource.compartment.id = '${var.tenancy_ocid}'"
   ]
 
@@ -117,7 +130,8 @@ resource "oci_os_management_hub_profile" "this" {
   freeform_tags = local.common_tags
 
   depends_on = [
-    oci_identity_policy.osmh_policy
+    oci_identity_policy.osmh_policy_created,
+    oci_identity_policy.osmh_policy_existing
   ]
 }
 
@@ -126,7 +140,7 @@ resource "oci_os_management_hub_profile" "this" {
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Data Source: Fetch instances by tags and RUNNING state
+# Data Source: Fetch RUNNING instances in the instance compartment
 # -----------------------------------------------------------------------------
 data "oci_core_instances" "this" {
   compartment_id = coalesce(var.instance_compartment_id, var.compartment_id)
@@ -153,7 +167,7 @@ locals {
   # Auto-discovered vendor software source IDs
   auto_discovered_source_ids = length(data.oci_os_management_hub_software_sources.vendor.software_source_collection) > 0 ? [
     for src in data.oci_os_management_hub_software_sources.vendor.software_source_collection[0].items : src.id
-    if src.arch_type == var.arch_type
+    if src.arch_type == var.arch_type && (var.os_version_filter == "" || strcontains(src.display_name, var.os_version_filter))
   ] : []
 
   # Use provided software sources if given, otherwise use auto-discovered
@@ -168,6 +182,9 @@ locals {
       module      = "osmh"
     }
   )
+
+  # Effective compartment for instance discovery (override if provided)
+  effective_compartment_id = var.instance_compartment_id != "" ? var.instance_compartment_id : var.compartment_id
 }
 
 # =============================================================================
@@ -189,11 +206,12 @@ resource "null_resource" "register_instances_windows" {
 
   depends_on = [
     oci_os_management_hub_profile.this,
-    oci_identity_policy.osmh_policy
+    oci_identity_policy.osmh_policy_created,
+    oci_identity_policy.osmh_policy_existing
   ]
 
   provisioner "local-exec" {
-    command = "powershell.exe -ExecutionPolicy Bypass -File ${path.module}/../scripts/register_instances.ps1 -CompartmentId ${var.compartment_id} -ProfileId ${oci_os_management_hub_profile.this.id} -Region ${var.region} -InstanceCompartmentId ${coalesce(var.instance_compartment_id, var.compartment_id)} -OsFamily ${var.os_family} ${length(var.instance_ids) > 0 ? "-InstanceIds ${join(",", var.instance_ids)}" : ""}"
+    command = "powershell.exe -ExecutionPolicy Bypass -File \"${path.module}/../scripts/register_instances.ps1\" -CompartmentId ${var.compartment_id} -ProfileId ${oci_os_management_hub_profile.this.id} -Region ${var.region} -InstanceCompartmentId ${coalesce(var.instance_compartment_id, var.compartment_id)} -OsFamily ${var.os_family} ${length(var.instance_ids) > 0 ? "-InstanceIds ${join(",", var.instance_ids)}" : ""}"
   }
 }
 
@@ -206,11 +224,12 @@ resource "null_resource" "register_instances_linux" {
 
   depends_on = [
     oci_os_management_hub_profile.this,
-    oci_identity_policy.osmh_policy
+    oci_identity_policy.osmh_policy_created,
+    oci_identity_policy.osmh_policy_existing
   ]
 
   provisioner "local-exec" {
-    command = "COMPARTMENT_ID=${var.compartment_id} PROFILE_ID=${oci_os_management_hub_profile.this.id} REGION=${var.region} INSTANCE_COMPARTMENT_ID=${coalesce(var.instance_compartment_id, var.compartment_id)} OS_FAMILY=${var.os_family} INSTANCE_IDS=\"${join(",", var.instance_ids)}\" DYNAMIC_GROUP_NAME=\"osmh-instances\" bash ${path.module}/../scripts/register_instances.sh"
+    command = "COMPARTMENT_ID=${var.compartment_id} PROFILE_ID=${oci_os_management_hub_profile.this.id} REGION=${var.region} INSTANCE_COMPARTMENT_ID=${coalesce(var.instance_compartment_id, var.compartment_id)} OS_FAMILY=${var.os_family} INSTANCE_IDS=\"${join(",", var.instance_ids)}\" bash \"${path.module}/../scripts/register_instances.sh\""
   }
 }
 
@@ -252,6 +271,9 @@ resource "oci_os_management_hub_managed_instance_group" "this" {
   # Attach software sources to the group
   software_source_ids = local.effective_software_source_ids
 
+  # Connect the ONS topic so OSMH job events are delivered to subscribers
+  notification_topic_id = var.enable_notifications ? oci_ons_notification_topic.this[0].id : null
+
   freeform_tags = local.common_tags
 
   depends_on = [
@@ -260,10 +282,7 @@ resource "oci_os_management_hub_managed_instance_group" "this" {
   ]
 
   lifecycle {
-    ignore_changes = [
-      defined_tags,
-      managed_instance_ids
-    ]
+    ignore_changes = [defined_tags]
   }
 }
 
