@@ -8,7 +8,6 @@ on:
     paths:
       - "blueprint/**"
       - "envs/**"
-      - "scripts/**"
       - ".github/workflows/**"
   pull_request:
     branches:
@@ -16,133 +15,265 @@ on:
     paths:
       - "blueprint/**"
       - "envs/**"
-      - "scripts/**"
       - ".github/workflows/**"
   workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  TF_WORKING_DIR: "./envs/dev"
+  TF_IN_AUTOMATION: true
+  TF_INPUT: "0"
+  TERRAFORM_VERSION: "1.17.3"
 
 jobs:
-  terraform-plan:
-    name: "Terraform Plan"
+  checks:
+    name: "Terraform Checks (no OCI credentials)"
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform format check
+        run: terraform fmt -check -recursive
+
+      - name: Validate and test reusable module
+        run: |
+          terraform -chdir=blueprint init -backend=false -input=false -no-color
+          terraform -chdir=blueprint validate -no-color
+          terraform -chdir=blueprint test -no-color
+
+      - name: Validate example environment
+        run: |
+          terraform -chdir=envs/dev init -backend=false -input=false -lockfile=readonly -no-color
+          terraform -chdir=envs/dev validate -no-color
+
+      - name: Check registration script syntax
+        run: bash -n blueprint/scripts/register_instances.sh
+
+  plan:
+    name: "Terraform Plan"
+    needs: checks
+    if: >-
+      vars.OCI_STATE_BUCKET != '' &&
+      vars.OCI_STATE_NAMESPACE != '' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write
 
+    env:
+      TF_VAR_region: ${{ secrets.OCI_REGION }}
+      TF_VAR_compartment_id: ${{ secrets.OCI_COMPARTMENT_ID }}
+      TF_VAR_tenancy_ocid: ${{ secrets.OCI_TENANCY_OCID }}
+      TF_VAR_notification_email: ${{ secrets.OCI_NOTIFICATION_EMAIL }}
+      TF_VAR_time_next_execution: ${{ secrets.OCI_TIME_NEXT_EXECUTION }}
+      TF_VAR_instance_compartment_id: ${{ vars.OCI_INSTANCE_COMPARTMENT_ID }}
+      TF_VAR_enable_auto_registration: ${{ vars.OCI_ENABLE_AUTO_REGISTRATION || 'false' }}
+      TF_VAR_is_windows_runner: "false"
+
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
-          terraform_version: "1.7.0"
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
 
       - name: Configure OCI credentials
+        env:
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
         run: |
-          mkdir -p ~/.oci
-          echo "${{ secrets.OCI_PRIVATE_KEY }}" > ~/.oci/oci_api_key.pem
-          chmod 600 ~/.oci/oci_api_key.pem
-
-          cat > ~/.oci/config << EOF
+          install -d -m 700 "$RUNNER_TEMP/oci"
+          printf '%s\n' "$OCI_PRIVATE_KEY" > "$RUNNER_TEMP/oci/oci_api_key.pem"
+          chmod 600 "$RUNNER_TEMP/oci/oci_api_key.pem"
+          mkdir -p "$HOME/.oci"
+          cat > "$HOME/.oci/config" <<EOF
           [DEFAULT]
-          user=${{ secrets.OCI_USER_OCID }}
-          fingerprint=${{ secrets.OCI_FINGERPRINT }}
-          key_file=$HOME/.oci/oci_api_key.pem
-          tenancy=${{ secrets.OCI_TENANCY_OCID }}
-          region=${{ secrets.OCI_REGION }}
+          user=$OCI_USER_OCID
+          fingerprint=$OCI_FINGERPRINT
+          key_file=$RUNNER_TEMP/oci/oci_api_key.pem
+          tenancy=$OCI_TENANCY_OCID
+          region=$OCI_REGION
           EOF
-          sed -i 's/^ *//' ~/.oci/config
+          chmod 600 "$HOME/.oci/config"
+
+      - name: Install OCI CLI for auto-registration
+        if: vars.OCI_ENABLE_AUTO_REGISTRATION == 'true'
+        run: |
+          python3 -m pip install --user --upgrade oci-cli
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y jq
 
       - name: Terraform Init
-        run: terraform init -input=false
-        working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          OCI_STATE_BUCKET: ${{ vars.OCI_STATE_BUCKET }}
+          OCI_STATE_NAMESPACE: ${{ vars.OCI_STATE_NAMESPACE }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+        run: |
+          terraform -chdir=envs/dev init -input=false -no-color -lockfile=readonly \
+            -backend-config="bucket=${OCI_STATE_BUCKET}" \
+            -backend-config="namespace=${OCI_STATE_NAMESPACE}" \
+            -backend-config="region=${OCI_REGION}"
 
       - name: Terraform Validate
-        run: terraform validate
-        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform -chdir=envs/dev validate -no-color
 
       - name: Terraform Plan
         id: plan
-        run: |
-          terraform plan -no-color -input=false \
-            -var="region=${{ secrets.OCI_REGION }}" \
-            -var="compartment_id=${{ secrets.OCI_COMPARTMENT_ID }}" \
-            -var="tenancy_ocid=${{ secrets.OCI_TENANCY_OCID }}" \
-            -var="notification_email=${{ secrets.OCI_NOTIFICATION_EMAIL }}" \
-            -var="time_next_execution=${{ secrets.OCI_TIME_NEXT_EXECUTION }}" \
-            -var="is_windows_runner=false"
-        working-directory: ${{ env.TF_WORKING_DIR }}
-        continue-on-error: true
+        run: terraform -chdir=envs/dev plan -input=false -no-color -out=tfplan
 
-      - name: Comment on PR
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+      - name: Upload Terraform Plan
+        if: steps.plan.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const output = `#### Terraform Plan 📋 \`${{ steps.plan.outcome }}\`
-            \`\`\`
-            ${{ steps.plan.outputs.stdout }}
-            \`\`\`
-            *Pushed by: @${{ github.actor }}*`;
+          name: tfplan
+          path: envs/dev/tfplan
+          retention-days: 5
+          if-no-files-found: error
 
-            github.rest.issues.createComment({
+      - name: Comment Plan Result on PR
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const outcome = '${{ steps.plan.outcome }}';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const message = outcome === 'success'
+              ? `Terraform plan succeeded. See the workflow run for details: ${runUrl}`
+              : `Terraform plan failed. See the workflow run for details: ${runUrl}`;
+
+            await github.rest.issues.createComment({
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: output
-            })
+              body: message
+            });
 
       - name: Terraform Plan Status
         if: steps.plan.outcome == 'failure'
         run: exit 1
 
-  terraform-apply:
+      - name: Remove OCI credentials
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/oci" "$HOME/.oci/config"
+
+  apply:
     name: "Terraform Apply"
+    needs:
+      - checks
+      - plan
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    needs: terraform-plan
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    timeout-minutes: 45
     environment: production
+    permissions:
+      contents: read
+
+    env:
+      TF_VAR_region: ${{ secrets.OCI_REGION }}
+      TF_VAR_compartment_id: ${{ secrets.OCI_COMPARTMENT_ID }}
+      TF_VAR_tenancy_ocid: ${{ secrets.OCI_TENANCY_OCID }}
+      TF_VAR_notification_email: ${{ secrets.OCI_NOTIFICATION_EMAIL }}
+      TF_VAR_time_next_execution: ${{ secrets.OCI_TIME_NEXT_EXECUTION }}
+      TF_VAR_instance_compartment_id: ${{ vars.OCI_INSTANCE_COMPARTMENT_ID }}
+      TF_VAR_enable_auto_registration: ${{ vars.OCI_ENABLE_AUTO_REGISTRATION || 'false' }}
+      TF_VAR_is_windows_runner: "false"
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
-          terraform_version: "1.7.0"
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Download Terraform Plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tfplan
+          path: envs/dev
 
       - name: Configure OCI credentials
+        env:
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
         run: |
-          mkdir -p ~/.oci
-          echo "${{ secrets.OCI_PRIVATE_KEY }}" > ~/.oci/oci_api_key.pem
-          chmod 600 ~/.oci/oci_api_key.pem
-
-          cat > ~/.oci/config << EOF
+          install -d -m 700 "$RUNNER_TEMP/oci"
+          printf '%s\n' "$OCI_PRIVATE_KEY" > "$RUNNER_TEMP/oci/oci_api_key.pem"
+          chmod 600 "$RUNNER_TEMP/oci/oci_api_key.pem"
+          mkdir -p "$HOME/.oci"
+          cat > "$HOME/.oci/config" <<EOF
           [DEFAULT]
-          user=${{ secrets.OCI_USER_OCID }}
-          fingerprint=${{ secrets.OCI_FINGERPRINT }}
-          key_file=$HOME/.oci/oci_api_key.pem
-          tenancy=${{ secrets.OCI_TENANCY_OCID }}
-          region=${{ secrets.OCI_REGION }}
+          user=$OCI_USER_OCID
+          fingerprint=$OCI_FINGERPRINT
+          key_file=$RUNNER_TEMP/oci/oci_api_key.pem
+          tenancy=$OCI_TENANCY_OCID
+          region=$OCI_REGION
           EOF
-          sed -i 's/^ *//' ~/.oci/config
+          chmod 600 "$HOME/.oci/config"
+
+      - name: Install OCI CLI for auto-registration
+        if: vars.OCI_ENABLE_AUTO_REGISTRATION == 'true'
+        run: |
+          python3 -m pip install --user --upgrade oci-cli
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y jq
 
       - name: Terraform Init
-        run: terraform init -input=false
-        working-directory: ${{ env.TF_WORKING_DIR }}
-
-      - name: Terraform Apply
+        env:
+          OCI_STATE_BUCKET: ${{ vars.OCI_STATE_BUCKET }}
+          OCI_STATE_NAMESPACE: ${{ vars.OCI_STATE_NAMESPACE }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
         run: |
-          terraform apply -auto-approve -input=false \
-            -var="region=${{ secrets.OCI_REGION }}" \
-            -var="compartment_id=${{ secrets.OCI_COMPARTMENT_ID }}" \
-            -var="tenancy_ocid=${{ secrets.OCI_TENANCY_OCID }}" \
-            -var="notification_email=${{ secrets.OCI_NOTIFICATION_EMAIL }}" \
-            -var="time_next_execution=${{ secrets.OCI_TIME_NEXT_EXECUTION }}" \
-            -var="is_windows_runner=false"
-        working-directory: ${{ env.TF_WORKING_DIR }}
+          terraform -chdir=envs/dev init -input=false -no-color -lockfile=readonly \
+            -backend-config="bucket=${OCI_STATE_BUCKET}" \
+            -backend-config="namespace=${OCI_STATE_NAMESPACE}" \
+            -backend-config="region=${OCI_REGION}"
+
+      - name: Terraform Apply Saved Plan
+        run: terraform -chdir=envs/dev apply -input=false -no-color tfplan
+
+      - name: Remove OCI credentials
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/oci" "$HOME/.oci/config"

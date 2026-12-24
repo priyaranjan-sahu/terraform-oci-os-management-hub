@@ -5,12 +5,12 @@
 # OCI Provider Configuration
 # Uses ~/.oci/config file or environment variables
 terraform {
-  required_version = ">= 1.5.0"
+  required_version = ">= 1.12.0"
 
   required_providers {
     oci = {
       source  = "oracle/oci"
-      version = "~> 8.0"
+      version = "~> 10.1"
     }
   }
 }
@@ -35,7 +35,8 @@ module "osmh_ol8" {
   # IAM Configuration (Using existing dynamic group)
   enable_iam                  = var.enable_iam
   existing_dynamic_group_name = var.existing_dynamic_group_name
-  osmh_admin_group_name       = "Administrators"
+  identity_domain_name        = var.identity_domain_name
+  osmh_admin_group_name       = var.osmh_admin_group_name
   is_default_profile          = false
 
   # Notification Configuration
@@ -88,10 +89,11 @@ module "osmh_ol9" {
 
   # IAM Configuration (Disabled - shared with OL8)
   enable_iam            = false
-  osmh_admin_group_name = "Administrators"
+  identity_domain_name  = var.identity_domain_name
+  osmh_admin_group_name = var.osmh_admin_group_name
   is_default_profile    = false
 
-  # Notification Configuration (Using OL8 topic)
+  # Notification Configuration (disabled; no ONS topic linked to this module)
   enable_notifications = false
   notification_email   = ""
 

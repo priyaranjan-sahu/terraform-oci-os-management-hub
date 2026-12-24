@@ -18,14 +18,20 @@ Before you touch the OS Management Hub, you must grant permissions for your inst
     `ALL {instance.compartment.id = 'ocid1.compartment.oc1..your-compartment-id'}`
 5.  Click **Create**.
 
+> Dynamic group matching does not inherit child compartments. If instances live in child compartments, add a rule for each compartment or use one `ANY {...}` rule.
+
 ### 2. Create an IAM Policy
 1.  Go to **Identity & Security > Policies**.
 2.  Click **Create Policy**.
 3.  **Name**: `OSMH-Management-Policy`
 4.  **Policy Builder (Manual)**: Add the following statements:
-    *   `Allow dynamic-group OSMH-Instances-Group to use osms-managed-instances in compartment id your-compartment-id`
-    *   `Allow dynamic-group OSMH-Instances-Group to use osmh-family in compartment id your-compartment-id`
-    *   `Allow group Administrators to manage osmh-family in compartment id your-compartment-id`
+
+    ```text
+    Allow dynamic-group Default/OSMH-Instances-Group to {OSMH_MANAGED_INSTANCE_ACCESS} in tenancy where request.principal.id = target.managed-instance.id
+    Allow group Default/Administrators to manage osmh-family in tenancy
+    ```
+
+    Replace `Default` with your identity domain name when using a secondary identity domain. Adjust the administrator group and compartment scope to match your tenancy policy requirements.
 5.  Click **Create**.
 
 ---
@@ -52,6 +58,8 @@ A profile tells an instance which software sources and groups to join when it re
 3.  **Basic Info**:
     *   **Name**: `OL8-Registration-Profile`
     *   **Profile Type**: `Software source`
+    *   **OS Family**: `Oracle Linux 8` and **Architecture**: `X86_64`
+    *   **Registration Type**: `Oracle Linux` (`OCI_LINUX`)
 4.  **Software Sources**: Select the vendor sources you enabled in Part 2.
 5.  **Finish**: Click **Create**.
 

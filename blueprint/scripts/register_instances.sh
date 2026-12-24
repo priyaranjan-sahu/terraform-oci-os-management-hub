@@ -3,22 +3,27 @@
 # OCI OS Management Hub - Instance Registration Script
 # =============================================================================
 # Enables the Oracle Cloud Agent (OCA) "OS Management Hub Agent" plugin
-# on all Oracle Linux instances in a compartment, then registers them
-# with the specified OSMH profile.
+# on the target Oracle Linux instances, waits for their OSMH managed-instance
+# records, and attaches the specified registration profile.
 #
 # OCI instances use Oracle Cloud Agent (OCA) - NOT osmh-agent.
-# Registration is done by enabling the OCA "OS Management Hub Agent" plugin.
+# Registration is done by enabling the OCA "OS Management Hub Agent" plugin
+# and attaching a registration profile to the resulting managed instances.
 #
 # Prerequisites:
 #   - OCI CLI installed and configured
-#   - Terraform has been applied (profile and IAM created)
-#   - Instances are tagged with environment=dev (or your tag)
+#   - jq installed
+#   - Terraform has been applied far enough to create the IAM policy and
+#     registration profile (Terraform local-exec runs this after profile creation)
 #
 # Usage:
 #   export COMPARTMENT_ID="ocid1.compartment.oc1..xxxxx"
 #   export PROFILE_ID="<terraform output: profile_id>"
 #   export REGION="us-ashburn-1"
-#   bash scripts/register_instances.sh
+#   export INSTANCE_COMPARTMENT_ID="ocid1.compartment.oc1..xxxxx"
+#   export OS_FAMILY="ORACLE_LINUX_9"
+#   export INSTANCE_IDS="ocid1.instance.oc1..aaa,ocid1.instance.oc1..bbb" # optional
+#   bash blueprint/scripts/register_instances.sh
 # =============================================================================
 
 set -euo pipefail
@@ -34,14 +39,14 @@ OS_FAMILY="${OS_FAMILY:?ERROR: Set OS_FAMILY environment variable}"
 echo "=========================================="
 echo "OS Management Hub - Instance Registration"
 echo "=========================================="
-echo "Compartment: ${COMPARTMENT_ID}"
-echo "Profile:     ${PROFILE_ID}"
-echo "Region:      ${REGION}"
+echo "Compartment:          ${COMPARTMENT_ID}"
+echo "Profile:              ${PROFILE_ID}"
+echo "Region:               ${REGION}"
 echo "Instance Compartment: ${INSTANCE_COMPARTMENT_ID}"
 if [ -n "${INSTANCE_IDS}" ]; then
-  echo "Specific IDs: Provided"
+  echo "Specific IDs:         Provided"
 else
-  echo "Specific IDs: None (Targeting all instances in compartment)"
+  echo "Specific IDs:         None (targeting all RUNNING instances in compartment)"
 fi
 echo ""
 
@@ -59,43 +64,66 @@ if ! command -v jq &> /dev/null; then
 fi
 
 # -----------------------------------------------------------------------------
-# Step 1: Discover Oracle Linux instances
+# Step 1: Discover target Oracle Linux instances and their display names
 # -----------------------------------------------------------------------------
-echo "[1/5] Discovering RUNNING instances in compartment..."
+echo "[1/5] Discovering target instances..."
 
 if [ -n "${INSTANCE_IDS}" ]; then
-  # Parse comma-separated list into JSON array format mimicking the OCI CLI output
-  INSTANCES_JSON="["
+  TARGET_INSTANCES_JSON="[]"
   IFS=',' read -ra ID_ARRAY <<< "$INSTANCE_IDS"
-  for i in "${!ID_ARRAY[@]}"; do
-    ID="${ID_ARRAY[$i]}"
-    # Trim whitespace safely
-    ID=$(echo "$ID" | xargs)
-    INSTANCES_JSON+="{\"id\":\"$ID\", \"name\":\"$ID\"}"
-    if [ $i -lt $((${#ID_ARRAY[@]} - 1)) ]; then
-      INSTANCES_JSON+=","
-    fi
+  for raw_id in "${ID_ARRAY[@]}"; do
+    INSTANCE_ID=$(printf '%s' "$raw_id" | xargs)
+    [ -z "${INSTANCE_ID}" ] && continue
+
+    INSTANCE_NAME=$(oci compute instance get \
+      --instance-id "${INSTANCE_ID}" \
+      --region "${REGION}" \
+      --query 'data."display-name"' \
+      --raw-output 2>/dev/null || true)
+    [ -z "${INSTANCE_NAME}" ] && INSTANCE_NAME="${INSTANCE_ID}"
+
+    TARGET_INSTANCES_JSON=$(jq \
+      --arg id "${INSTANCE_ID}" \
+      --arg name "${INSTANCE_NAME}" \
+      '. + [{id: $id, name: $name}]' <<< "${TARGET_INSTANCES_JSON}")
   done
-  INSTANCES_JSON+="]"
 else
-  INSTANCES_JSON=$(oci compute instance list \
+  TARGET_INSTANCES_JSON=$(oci compute instance list \
     --compartment-id "${INSTANCE_COMPARTMENT_ID}" \
     --lifecycle-state RUNNING \
     --region "${REGION}" \
     --all \
     --query "data[*].{id:id, name:\"display-name\"}" \
-    --output json 2>/dev/null)
+    --output json 2>/dev/null || echo "[]")
+  [ -z "${TARGET_INSTANCES_JSON}" ] && TARGET_INSTANCES_JSON="[]"
 fi
 
-INSTANCE_COUNT=$(echo "${INSTANCES_JSON}" | jq 'length')
+INSTANCE_COUNT=$(jq 'length' <<< "${TARGET_INSTANCES_JSON}")
+TARGET_NAMES_JSON=$(jq '[.[].name]' <<< "${TARGET_INSTANCES_JSON}")
 
 if [ "${INSTANCE_COUNT}" -eq 0 ]; then
-  echo "WARNING: No RUNNING instances found."
+  echo "WARNING: No RUNNING instances found for the requested target."
   exit 0
 fi
 
 echo "Found ${INSTANCE_COUNT} instance(s) to process."
 echo ""
+
+# Helper: list OSMH managed instances whose display name is in our target set.
+list_target_managed_instances() {
+  local raw
+  raw=$(oci os-management-hub managed-instance list \
+    --compartment-id "${COMPARTMENT_ID}" \
+    --region "${REGION}" \
+    --all \
+    --output json 2>/dev/null || echo '{"data":{"items":[]}}')
+  [ -z "${raw}" ] && raw='{"data":{"items":[]}}'
+
+  jq --argjson names "${TARGET_NAMES_JSON}" \
+    '[((.data.items) // [])[] |
+      select((.["display-name"] // "") as $d | $names | index($d)) |
+      {id: .id, name: .["display-name"], status: .status}]' <<< "${raw}"
+}
 
 # -----------------------------------------------------------------------------
 # Step 2: Enable OS Management Hub Agent plugin
@@ -107,8 +135,8 @@ FAILED=0
 SKIPPED=0
 
 for i in $(seq 0 $((INSTANCE_COUNT - 1))); do
-  INSTANCE_ID=$(echo "${INSTANCES_JSON}" | jq -r ".[$i].id")
-  INSTANCE_NAME=$(echo "${INSTANCES_JSON}" | jq -r ".[$i].name")
+  INSTANCE_ID=$(printf '%s' "${TARGET_INSTANCES_JSON}" | jq -r ".[$i].id")
+  INSTANCE_NAME=$(printf '%s' "${TARGET_INSTANCES_JSON}" | jq -r ".[$i].name")
 
   echo "  Processing: ${INSTANCE_NAME} (${INSTANCE_ID})"
 
@@ -120,7 +148,7 @@ for i in $(seq 0 $((INSTANCE_COUNT - 1))); do
     --query "data[?name == 'OS Management Hub Agent'].{name:name, status:status}" \
     --output json 2>/dev/null || echo "[]")
 
-  PLUGIN_COUNT=$(echo "${PLUGINS}" | jq 'length')
+  PLUGIN_COUNT=$(jq 'length' <<< "${PLUGINS}")
 
   if [ "${PLUGIN_COUNT}" -eq 0 ]; then
     echo "    WARNING: OSMH plugin not found (OCA version may be < 1.40)"
@@ -129,7 +157,7 @@ for i in $(seq 0 $((INSTANCE_COUNT - 1))); do
     continue
   fi
 
-  PLUGIN_STATUS=$(echo "${PLUGINS}" | jq -r '.[0].status // "UNKNOWN"')
+  PLUGIN_STATUS=$(printf '%s' "${PLUGINS}" | jq -r '.[0].status // "UNKNOWN"')
   echo "    Current plugin status: ${PLUGIN_STATUS}"
 
   if [ "${PLUGIN_STATUS}" == "RUNNING" ] || [ "${PLUGIN_STATUS}" == "ENABLED" ]; then
@@ -140,9 +168,8 @@ for i in $(seq 0 $((INSTANCE_COUNT - 1))); do
 
   # Enable the plugin
   echo "    Enabling plugin..."
-  # Use the standard compute update with agent-config JSON
   AGENT_CONFIG="{\"pluginsConfig\": [{\"name\": \"OS Management Hub Agent\", \"desiredState\": \"ENABLED\"}]}"
-  
+
   if oci compute instance update \
     --instance-id "${INSTANCE_ID}" \
     --agent-config "${AGENT_CONFIG}" \
@@ -160,67 +187,52 @@ echo ""
 echo "Plugin enablement: ${SUCCESS} enabled, ${SKIPPED} already running, ${FAILED} failed"
 echo ""
 
-# Wait for plugins to activate
-if [ "${SUCCESS}" -gt 0 ]; then
-  echo "[3/5] Waiting up to 10 minutes for plugins to activate and instances to register..."
-  max_wait_seconds=600  # 10 minutes
-  check_interval=30     # Check every 30 seconds
+# Wait for plugins to activate and target managed instances to appear
+if [ "$((SUCCESS + SKIPPED))" -gt 0 ]; then
+  echo "[3/5] Waiting up to 10 minutes for plugins to activate and target instances to register..."
+  max_wait_seconds=600
+  check_interval=30
   elapsed=0
-  
-  while [ $elapsed -lt $max_wait_seconds ]; do
-    sleep $check_interval
+  EXPECTED_COUNT=$((SUCCESS + SKIPPED))
+  MANAGED_COUNT=0
+
+  while [ "${elapsed}" -lt "${max_wait_seconds}" ]; do
+    sleep "${check_interval}"
     elapsed=$((elapsed + check_interval))
-    
-    # Check for managed instances to see if registration is progressing
-    MANAGED_JSON=$(oci os-management-hub managed-instance list \
-      --compartment-id "${COMPARTMENT_ID}" \
-      --region "${REGION}" \
-      --all \
-      --query "data.items[*].{id:id}" \
-      --output json 2>/dev/null || echo "[]")
-    
-    if [ "${MANAGED_JSON}" != "[]" ]; then
-      managed_count=$(echo "${MANAGED_JSON}" | jq 'length')
-      if [ "${managed_count}" -ge "${SUCCESS}" ]; then  # At least as many as we enabled
-        echo "  Detected ${managed_count} managed instances after ${elapsed} seconds"
-        break
-      fi
+
+    MANAGED_JSON=$(list_target_managed_instances)
+    MANAGED_COUNT=$(printf '%s' "${MANAGED_JSON}" | jq 'length')
+
+    if [ "${MANAGED_COUNT}" -ge "${EXPECTED_COUNT}" ]; then
+      echo "  Detected ${MANAGED_COUNT} target managed instance(s) after ${elapsed} seconds"
+      break
     fi
-    echo "  Waited ${elapsed} seconds... (${managed_count:-0} managed instances found so far)"
+    echo "  Waited ${elapsed} seconds... (${MANAGED_COUNT}/${EXPECTED_COUNT} target managed instances found so far)"
   done
 else
   echo "[3/5] No new plugins to activate."
 fi
 
 # -----------------------------------------------------------------------------
-# Step 4: Attach profile to registered instances
+# Step 4: Attach profile to matching target managed instances
 # -----------------------------------------------------------------------------
-echo "[4/5] Attaching registration profile to managed instances..."
+echo "[4/5] Attaching registration profile to target managed instances..."
 
-# Query OSMH managed instances
-MANAGED_JSON=$(oci os-management-hub managed-instance list \
-  --compartment-id "${COMPARTMENT_ID}" \
-  --os-family "${OS_FAMILY}" \
-  --region "${REGION}" \
-  --all \
-  --query "data.items[*].{id:id, name:\"display-name\", status:status}" \
-  --output json 2>/dev/null || echo "[]")
-
-MANAGED_COUNT=$(echo "${MANAGED_JSON}" | jq 'length')
+MANAGED_JSON=$(list_target_managed_instances)
+MANAGED_COUNT=$(printf '%s' "${MANAGED_JSON}" | jq 'length')
+ATTACH_SUCCESS=0
+ATTACH_SKIP=0
 
 if [ "${MANAGED_COUNT}" -eq 0 ]; then
-  echo "WARNING: No OSMH managed instances found yet."
+  echo "WARNING: No target OSMH managed instances found yet."
   echo "Instances may still be registering. Wait 10 minutes and check:"
   echo "  oci os-management-hub managed-instance list --compartment-id ${COMPARTMENT_ID}"
   echo ""
 else
-  ATTACH_SUCCESS=0
-  ATTACH_SKIP=0
-
   for i in $(seq 0 $((MANAGED_COUNT - 1))); do
-    MANAGED_ID=$(echo "${MANAGED_JSON}" | jq -r ".[$i].id")
-    MANAGED_NAME=$(echo "${MANAGED_JSON}" | jq -r ".[$i].name")
-    MANAGED_STATUS=$(echo "${MANAGED_JSON}" | jq -r ".[$i].status")
+    MANAGED_ID=$(printf '%s' "${MANAGED_JSON}" | jq -r ".[$i].id")
+    MANAGED_NAME=$(printf '%s' "${MANAGED_JSON}" | jq -r ".[$i].name")
+    MANAGED_STATUS=$(printf '%s' "${MANAGED_JSON}" | jq -r ".[$i].status")
 
     echo "  ${MANAGED_NAME}: status=${MANAGED_STATUS}"
 
@@ -236,29 +248,34 @@ else
       ATTACH_SKIP=$((ATTACH_SKIP + 1))
     fi
   done
-
-  echo ""
-  echo "Profile attachment: ${ATTACH_SUCCESS} attached, ${ATTACH_SKIP} skipped"
 fi
 
 # -----------------------------------------------------------------------------
 # Step 5: Summary
 # -----------------------------------------------------------------------------
+MISSING_COUNT=$((INSTANCE_COUNT - MANAGED_COUNT))
+if [ "${MISSING_COUNT}" -lt 0 ]; then
+  MISSING_COUNT=0
+fi
+
 echo ""
 echo "[5/5] Summary:"
-echo "  Instances found:        ${INSTANCE_COUNT}"
-echo "  Plugins enabled:        ${SUCCESS}"
-echo "  Plugins already running:${SKIPPED}"
-echo "  Plugin failures:        ${FAILED}"
-echo "  OSMH managed instances: ${MANAGED_COUNT}"
+echo "  Target instances:        ${INSTANCE_COUNT}"
+echo "  Plugins enabled:         ${SUCCESS}"
+echo "  Plugins already running: ${SKIPPED}"
+echo "  Plugin failures:         ${FAILED}"
+echo "  Target managed instances:${MANAGED_COUNT}"
+echo "  Missing target records:  ${MISSING_COUNT}"
+echo "  Profile attach calls:    ${ATTACH_SUCCESS} attached, ${ATTACH_SKIP} skipped/failed"
 echo ""
 echo "=========================================="
-echo "Registration complete."
-echo ""
-echo "Next steps:"
-echo "1. Wait 5-10 minutes for registration to complete"
-echo "2. Verify in OCI Console:"
-echo "   Observability & Management > OS Management Hub > Instances"
-echo "3. Re-run 'terraform apply' to update the Managed Instance Group"
-echo "   with the newly registered OSMH instances."
+
+if [ "${FAILED}" -gt 0 ] || [ "${MISSING_COUNT}" -gt 0 ]; then
+  echo "ERROR: Registration did not complete for all target instances."
+  echo "Check plugin status, IAM policy, and network access to OCI services."
+  exit 1
+fi
+
+echo "Registration complete for all target instances."
+echo "Re-run 'terraform apply' to refresh the managed instance group if needed."
 echo "=========================================="
