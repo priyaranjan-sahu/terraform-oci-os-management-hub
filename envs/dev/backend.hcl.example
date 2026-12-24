@@ -1,0 +1,13 @@
+# Copy this file to backend.hcl, then fill in your OCI Object Storage values.
+# backend.hcl is gitignored. Use it with:
+#   terraform init -backend-config=backend.hcl
+
+bucket    = "replace-with-state-bucket"
+namespace = "replace-with-object-storage-namespace"
+region    = "us-ashburn-1"
+
+# Optional:
+# auth                 = "APIKey"
+# config_file_profile  = "DEFAULT"
+# kms_key_id           = "ocid1.key.oc1..."
+# workspace_key_prefix = "terraform-oci-os-management-hub"

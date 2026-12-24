@@ -25,6 +25,10 @@ instance_compartment_id = ""
 software_source_ids_ol8 = []
 software_source_ids_ol9 = []
 
+# Optional: override the defaults for IAM policy subjects.
+# identity_domain_name  = "Default"
+# osmh_admin_group_name = "Administrators"
+
 # Auto-registration runs the bundled OCI CLI script during terraform apply.
 # Set is_windows_runner to true when Terraform runs on Windows.
 enable_auto_registration = true

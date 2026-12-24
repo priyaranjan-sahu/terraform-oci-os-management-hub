@@ -2,7 +2,10 @@
 **/.terraform/*
 *.tfstate
 *.tfstate.*
+*.tfstate.lock.info
 *.tfplan
+tfplan
+backend.hcl
 crash.log
 crash.*.log
 override.tf

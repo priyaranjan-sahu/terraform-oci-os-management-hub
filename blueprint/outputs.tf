@@ -77,12 +77,12 @@ output "instance_ids" {
 
 output "registered_osmh_instance_ids" {
   description = "List of registered OSMH managed instance OCIDs"
-  value       = length(data.oci_os_management_hub_managed_instances.registered.managed_instance_collection) > 0 ? [for inst in data.oci_os_management_hub_managed_instances.registered.managed_instance_collection[0].items : inst.id] : []
+  value       = local.registered_managed_instance_ids
 }
 
 output "registered_osmh_instance_count" {
   description = "Number of registered OSMH managed instances"
-  value       = length(data.oci_os_management_hub_managed_instances.registered.managed_instance_collection) > 0 ? length(data.oci_os_management_hub_managed_instances.registered.managed_instance_collection[0].items) : 0
+  value       = length(local.registered_managed_instance_ids)
 }
 
 # -----------------------------------------------------------------------------
